@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.xpmaekr.floating-titlebars",
+  "name": "Floating Titlebars",
+  "version": "1.0.0",
+  "author": "xpmaekr",
+  "license": "MIT",
+  "description": "Toggle titlebars on floating windows (hyprbars) with ALT+H or a bar-free service",
+  "kinds": ["service"],
+  "entryPoints": { "service": "Service.qml" },
+  "service": {
+    "displayName": "Floating Titlebars",
+    "description": "Applies the saved hyprbars state at shell start and toggles it on demand"
+  }
+}
