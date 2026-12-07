@@ -2,7 +2,13 @@
 
 Toggle the titlebar (minimize / maximize / close buttons, `hyprbars`) on floating Hyprland windows. Ships as an Omarchy shell plugin plus a small CLI for an **ALT+H** keybinding. No bar widget — nothing appears in the bar.
 
-![Before and after: a floating window with and without titlebars](preview.png)
+**Before**
+
+![Before: a floating Hyprland window with the titlebar shown](screenshots/before.png)
+
+**After**
+
+![After: the same floating window with the titlebar hidden](screenshots/after.png)
 
 ## What it does
 
