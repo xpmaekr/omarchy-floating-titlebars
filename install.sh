@@ -75,13 +75,45 @@ EOF
 
 # Both files are validated and staged first; only then are originals replaced —
 # an error in the second file leaves the first untouched.
-TMPDIR_PLUGIN=$(mktemp -d)
+# Staging dir lives on the destination filesystem so each publish is a same-fs rename.
+TMPDIR_PLUGIN=$(mktemp -d "$HYPR/.floating-titlebars.XXXXXX")
 stage_block "$HYPR/hyprland.lua" "$tmp/hyprland.lua"
 stage_block "$HYPR/bindings.lua" "$tmp/bindings.lua"
-for staged in "$TMPDIR_PLUGIN"/*.new; do
-  [[ -e "$staged" ]] || break
-  mv "$staged" "$HYPR/$(basename "${staged%.new}")"
-  echo "written: $HYPR/$(basename "${staged%.new}")"
+
+# Publish: refuse symlinked configs, back up originals, then move staged copies in.
+# A failure at any point restores every original from its backup.
+shopt -s nullglob
+staged_files=("$TMPDIR_PLUGIN"/*.new)
+for staged in "${staged_files[@]}"; do
+  dest="$HYPR/$(basename "${staged%.new}")"
+  [[ -L "$dest" ]] || continue
+  die "$dest is a symlink; refusing to replace it — manage the target file manually"
+done
+
+published=()
+backups=()
+publish() { # staged, dest
+  local staged=$1 dest=$2 bak=""
+  if [[ -f "$dest" ]]; then
+    bak="$dest.bak.$$"
+    mv "$dest" "$bak" || die "cannot back up $dest"
+  fi
+  if mv "$staged" "$dest"; then
+    published+=("$dest")
+    backups+=("$bak")
+    echo "written: $dest"
+  else
+    local i
+    for i in "${!published[@]}"; do mv "${backups[$i]}" "${published[$i]}"; done
+    [[ -n "$bak" && -f "$bak" ]] && mv "$bak" "$dest"
+    die "failed to install $dest; original files restored"
+  fi
+}
+for staged in "${staged_files[@]}"; do
+  publish "$staged" "$HYPR/$(basename "${staged%.new}")"
+done
+for bak in "${backups[@]}"; do
+  [[ -n "$bak" ]] && rm -f "$bak"
 done
 rm -rf "$tmp" "$TMPDIR_PLUGIN" 2>/dev/null || true
 
