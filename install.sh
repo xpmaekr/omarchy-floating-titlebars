@@ -81,7 +81,9 @@ stage_block "$HYPR/hyprland.lua" "$tmp/hyprland.lua"
 stage_block "$HYPR/bindings.lua" "$tmp/bindings.lua"
 
 # Publish: refuse symlinked configs, back up originals, then move staged copies in.
-# A failure at any point restores every original from its backup.
+# A failure at any point (backup or publish) runs the same rollback: restore
+# every original from its backup, remove files this run created, and keep any
+# backup that could not be restored.
 shopt -s nullglob
 staged_files=("$TMPDIR_PLUGIN"/*.new)
 for staged in "${staged_files[@]}"; do
@@ -92,20 +94,45 @@ done
 
 published=()
 backups=()
+rollback() {
+  local i dest bak failed=0
+  for i in "${!published[@]}"; do
+    dest="${published[$i]}"
+    bak="${backups[$i]}"
+    if [[ -n "$bak" ]]; then
+      # this run replaced an existing file: put the original back
+      if mv -f "$bak" "$dest"; then
+        :
+      else
+        echo "warning: could not restore $dest; recovery backup kept at $bak" >&2
+        failed=1
+      fi
+    else
+      # this run created the file: remove it
+      rm -f "$dest" || { echo "warning: could not remove $dest (created by this run)" >&2; failed=1; }
+    fi
+  done
+  published=()
+  backups=()
+  return "$failed"
+}
+
 publish() { # staged, dest
   local staged=$1 dest=$2 bak=""
   if [[ -f "$dest" ]]; then
     bak="$dest.bak.$$"
-    mv "$dest" "$bak" || die "cannot back up $dest"
+    if ! mv "$dest" "$bak"; then
+      rollback || true
+      die "cannot back up $dest; original files restored"
+    fi
   fi
   if mv "$staged" "$dest"; then
     published+=("$dest")
     backups+=("$bak")
     echo "written: $dest"
   else
-    local i
-    for i in "${!published[@]}"; do mv "${backups[$i]}" "${published[$i]}"; done
-    [[ -n "$bak" && -f "$bak" ]] && mv "$bak" "$dest"
+    [[ -n "$bak" ]] && mv -f "$bak" "$dest" 2>/dev/null
+    rollback || true
     die "failed to install $dest; original files restored"
   fi
 }
