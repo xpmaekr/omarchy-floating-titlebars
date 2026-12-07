@@ -16,43 +16,38 @@ mkdir -p "$HOME/.local/bin" "$HYPR" "$(dirname "$STATE")"
 
 install -m 755 "$DIR/scripts/toggle-titlebars" "$BIN"
 
-BEGIN_LUA="-- BEGIN floating-titlebars"; BEGIN="# BEGIN floating-titlebars"
-END_LUA="-- END floating-titlebars"; END="# END floating-titlebars"
+# Managed marker pair (whole lines only). Both config files are validated and
+# staged before any edit, so a failure leaves every original file untouched.
+BEGIN_LUA="-- BEGIN floating-titlebars"
+END_LUA="-- END floating-titlebars"
+TMPDIR_PLUGIN=""
 
-remove_block() { # file — delete one exact BEGIN..END marker pair, refuse anything else
-  local file=$1
-  local lua_begin="$BEGIN_LUA" lua_end="$END_LUA"
-  local sh_begin="# BEGIN floating-titlebars" sh_end="$END"
-  local pairs=("$lua_begin" "$lua_end" "$sh_begin" "$sh_end")
-  local i found=0
-  for ((i=0; i<${#pairs[@]}; i+=2)); do
-    local b="${pairs[$i]}" e="${pairs[$((i+1))]}"
-    n_begin=$(grep -cF -e "$b" "$file" || true)
-    n_end=$(grep -cF -e "$e" "$file" || true)
-    if [[ $n_begin -gt 0 || $n_end -gt 0 ]]; then
-      if [[ $n_begin -ne 1 || $n_end -ne 1 ]]; then
-        echo "error: $file has $n_begin '$b' / $n_end '$e' markers (need exactly one pair); fix manually" >&2
-        exit 1
-      fi
-      found=1
-      local start_line end_line
-      start_line=$(grep -nF -e "$b" "$file" | cut -d: -f1)
-      end_line=$(grep -nF -e "$e" "$file" | cut -d: -f1)
-      if [[ $end_line -lt $start_line ]]; then
-        echo "error: $file has END marker before BEGIN marker" >&2
-        exit 1
-      fi
-      sed -i "${start_line},${end_line}d" "$file"
-    fi
-  done
-  [[ $found -eq 1 ]] || { echo "error: $file contains 'floating-titlebars' but no valid marker pair; fix manually" >&2; exit 1; }
+die() { echo "error: $*" >&2; [[ -n "$TMPDIR_PLUGIN" ]] && rm -rf "$TMPDIR_PLUGIN"; exit 1; }
+
+stage_block_removal() { # file, staged — validate exactly one whole-line marker pair, stage stripped copy
+  local file=$1 staged=$2 b e n_begin n_end begin_line end_line
+  b=$BEGIN_LUA; e=$END_LUA
+  n_begin=$(grep -cFx -e "$b" "$file" || true)
+  n_end=$(grep -cFx -e "$e" "$file" || true)
+  if [[ $n_begin -ne 1 || $n_end -ne 1 ]]; then
+    die "$file has $n_begin '$b' / $n_end '$e' whole-line markers (need exactly one pair); fix manually"
+  fi
+  begin_line=$(grep -nFx -e "$b" "$file" | cut -d: -f1)
+  end_line=$(grep -nFx -e "$e" "$file" | cut -d: -f1)
+  if [[ $end_line -le $begin_line ]]; then
+    die "$file has END marker at line $end_line, before BEGIN at line $begin_line"
+  fi
+  sed "${begin_line}d;${end_line}d" "$file" > "$staged"
 }
 
 append_block() { # file, block-file
   local file=$1 block=$2
   if [[ -f "$file" ]] && grep -qF "floating-titlebars" "$file"; then
     if [[ "${UPDATE:-0}" == 1 ]]; then
-      remove_block "$file"
+      staged="$TMPDIR_PLUGIN/$(basename "$file").new"
+      stage_block_removal "$file" "$staged"
+      cat "$block" >> "$staged"
+      return
     else
       echo "skip: $file already has the block (UPDATE=1 to refresh)"
       return
@@ -86,9 +81,22 @@ o.bind("ALT + H", "Floating titlebars", "omarchy-toggle-floating-titlebars")
 $END_LUA
 EOF
 
-append_block "$HYPR/hyprland.lua" "$tmp/hyprland.lua"
-append_block "$HYPR/bindings.lua" "$tmp/bindings.lua"
-rm -rf "$tmp"
+# UPDATE=1: validate and stage BOTH files first, then swap — an invalid second
+# file must not leave the first one modified.
+if [[ "${UPDATE:-0}" == 1 ]]; then
+  TMPDIR_PLUGIN=$(mktemp -d)
+  append_block "$HYPR/hyprland.lua" "$tmp/hyprland.lua"
+  append_block "$HYPR/bindings.lua" "$tmp/bindings.lua"
+  for staged in "$TMPDIR_PLUGIN"/*.new; do
+    [[ -e "$staged" ]] || break
+    mv "$staged" "${HYPR}/$(basename "${staged%.new}")"
+    echo "updated: $HYPR/$(basename "${staged%.new}")"
+  done
+else
+  append_block "$HYPR/hyprland.lua" "$tmp/hyprland.lua"
+  append_block "$HYPR/bindings.lua" "$tmp/bindings.lua"
+fi
+rm -rf "$tmp" "$TMPDIR_PLUGIN" 2>/dev/null || true
 
 hyprctl reload >/dev/null
 echo "done: ALT+H toggles titlebars on floating windows"
