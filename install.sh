@@ -24,37 +24,29 @@ TMPDIR_PLUGIN=""
 
 die() { echo "error: $*" >&2; [[ -n "$TMPDIR_PLUGIN" ]] && rm -rf "$TMPDIR_PLUGIN"; exit 1; }
 
-stage_block_removal() { # file, staged — validate exactly one whole-line marker pair, stage stripped copy
-  local file=$1 staged=$2 b e n_begin n_end begin_line end_line
-  b=$BEGIN_LUA; e=$END_LUA
-  n_begin=$(grep -cFx -e "$b" "$file" || true)
-  n_end=$(grep -cFx -e "$e" "$file" || true)
-  if [[ $n_begin -ne 1 || $n_end -ne 1 ]]; then
-    die "$file has $n_begin '$b' / $n_end '$e' whole-line markers (need exactly one pair); fix manually"
-  fi
-  begin_line=$(grep -nFx -e "$b" "$file" | cut -d: -f1)
-  end_line=$(grep -nFx -e "$e" "$file" | cut -d: -f1)
-  if [[ $end_line -le $begin_line ]]; then
-    die "$file has END marker at line $end_line, before BEGIN at line $begin_line"
-  fi
-  sed "${begin_line}d;${end_line}d" "$file" > "$staged"
-}
-
-append_block() { # file, block-file
+stage_block() { # file, block-file — stage the final content; nothing is written until both files pass
   local file=$1 block=$2
+  local staged="$TMPDIR_PLUGIN/$(basename "$file").new"
+  local n_begin n_end begin_line end_line
   if [[ -f "$file" ]] && grep -qF "floating-titlebars" "$file"; then
-    if [[ "${UPDATE:-0}" == 1 ]]; then
-      staged="$TMPDIR_PLUGIN/$(basename "$file").new"
-      stage_block_removal "$file" "$staged"
-      cat "$block" >> "$staged"
-      return
-    else
+    if [[ "${UPDATE:-0}" != 1 ]]; then
       echo "skip: $file already has the block (UPDATE=1 to refresh)"
       return
     fi
+    n_begin=$(grep -cFx -e "$BEGIN_LUA" "$file" || true)
+    n_end=$(grep -cFx -e "$END_LUA" "$file" || true)
+    [[ $n_begin -eq 1 && $n_end -eq 1 ]] || \
+      die "$file has $n_begin '$BEGIN_LUA' / $n_end '$END_LUA' whole-line markers (need exactly one pair); fix manually"
+    begin_line=$(grep -nFx -e "$BEGIN_LUA" "$file" | cut -d: -f1)
+    end_line=$(grep -nFx -e "$END_LUA" "$file" | cut -d: -f1)
+    [[ $end_line -gt $begin_line ]] || \
+      die "$file has END marker at line $end_line, before BEGIN at line $begin_line"
+    # remove the ENTIRE old block (markers and body), not just the marker lines
+    sed "${begin_line},${end_line}d" "$file" > "$staged"
+  else
+    if [[ -f "$file" ]]; then cp "$file" "$staged"; else : > "$staged"; fi
   fi
-  cat "$block" >> "$file"
-  echo "added: $file"
+  cat "$block" >> "$staged"
 }
 
 tmp=$(mktemp -d)
@@ -81,21 +73,16 @@ o.bind("ALT + H", "Floating titlebars", "omarchy-toggle-floating-titlebars")
 $END_LUA
 EOF
 
-# UPDATE=1: validate and stage BOTH files first, then swap — an invalid second
-# file must not leave the first one modified.
-if [[ "${UPDATE:-0}" == 1 ]]; then
-  TMPDIR_PLUGIN=$(mktemp -d)
-  append_block "$HYPR/hyprland.lua" "$tmp/hyprland.lua"
-  append_block "$HYPR/bindings.lua" "$tmp/bindings.lua"
-  for staged in "$TMPDIR_PLUGIN"/*.new; do
-    [[ -e "$staged" ]] || break
-    mv "$staged" "${HYPR}/$(basename "${staged%.new}")"
-    echo "updated: $HYPR/$(basename "${staged%.new}")"
-  done
-else
-  append_block "$HYPR/hyprland.lua" "$tmp/hyprland.lua"
-  append_block "$HYPR/bindings.lua" "$tmp/bindings.lua"
-fi
+# Both files are validated and staged first; only then are originals replaced —
+# an error in the second file leaves the first untouched.
+TMPDIR_PLUGIN=$(mktemp -d)
+stage_block "$HYPR/hyprland.lua" "$tmp/hyprland.lua"
+stage_block "$HYPR/bindings.lua" "$tmp/bindings.lua"
+for staged in "$TMPDIR_PLUGIN"/*.new; do
+  [[ -e "$staged" ]] || break
+  mv "$staged" "$HYPR/$(basename "${staged%.new}")"
+  echo "written: $HYPR/$(basename "${staged%.new}")"
+done
 rm -rf "$tmp" "$TMPDIR_PLUGIN" 2>/dev/null || true
 
 hyprctl reload >/dev/null
