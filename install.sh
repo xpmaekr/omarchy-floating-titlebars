@@ -126,12 +126,13 @@ publish() { # staged, dest
       die "cannot back up $dest; original files restored"
     fi
   fi
+  # track the current file in the shared rollback before touching it further,
+  # so a failure here restores it together with everything published earlier
+  published+=("$dest")
+  backups+=("$bak")
   if mv "$staged" "$dest"; then
-    published+=("$dest")
-    backups+=("$bak")
     echo "written: $dest"
   else
-    [[ -n "$bak" ]] && mv -f "$bak" "$dest" 2>/dev/null
     rollback || true
     die "failed to install $dest; original files restored"
   fi
